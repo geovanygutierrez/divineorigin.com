@@ -33,8 +33,8 @@ function validate(items){
  return {lines,subtotal,total:subtotal+500};
 }
 function sessionParams(cart,origin,guest){
- const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#shopping-bag','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','metadata[store]':'eternals-test','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
- cart.lines.forEach((v,n)=>{const x='line_items['+n+']';p.set(x+'[quantity]',String(v.qty));p.set(x+'[price_data][currency]','usd');p.set(x+'[price_data][unit_amount]',String(v.price));p.set(x+'[price_data][product_data][name]',v.name+' — '+v.color+' / '+v.size);p.set(x+'[price_data][product_data][metadata][variant]',v.id);p.set(x+'[price_data][product_data][metadata][size]',v.size);});
+ const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#shopping-bag','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','automatic_tax[enabled]':'false','phone_number_collection[enabled]':'true','metadata[store]':'eternals-test','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
+ cart.lines.forEach((v,n)=>{const x='line_items['+n+']';p.set(x+'[quantity]',String(v.qty));p.set(x+'[price_data][currency]','usd');p.set(x+'[price_data][unit_amount]',String(v.price));p.set(x+'[price_data][product_data][name]',v.name+' — '+v.color+' / '+v.size);p.set(x+'[price_data][product_data][metadata][variant]',v.id);p.set(x+'[price_data][product_data][metadata][size]',v.size);p.set(x+'[price_data][product_data][images][0]',origin+'/'+productPhotos.get(v.id)[0]);});
  return p;
 }
 function isPaid(s,guest){
@@ -42,6 +42,18 @@ function isPaid(s,guest){
 }
 const root=resolve('public');
 const original=readFileSync(resolve(root,'index.html'),'utf8');
+// Preserve the source storefront's exact selected-color gallery assets.
+const productPhotos=new Map();
+for(const id of catalog.keys()){
+ const tag='<section class="detail-page" id="'+id+'">';
+ const begin=original.indexOf(tag);
+ if(begin<0)throw Error('Missing catalog section: '+id);
+ const section=original.slice(begin,original.indexOf('</section>',begin));
+ const gallery=section.match(/<div[^>]*class="gallery"[^>]*>([\s\S]*?)<\/div>/)?.[1]||'';
+ const imgs=[...gallery.matchAll(/<img\b[^>]*\bsrc="(images\/[a-f0-9]+\.webp)"[^>]*>/g)].map(m=>m[1]);
+ if(!imgs.length)throw Error('Missing product images: '+id);
+ productPhotos.set(id,[...new Set(imgs)]);
+}
 const start=original.indexOf("checkoutStart.addEventListener('click',async()=>");
 const end=original.indexOf('routeCheckout();checkReturn();',start);
 if(start<0||end<0)throw Error('Checkout patch markers not found');
@@ -72,6 +84,19 @@ if(process.argv.includes('--self-test')){
  assert.equal(params.get('cancel_url'),'https://example.com/#shopping-bag');
  assert.ok(page.includes("location.assign(d.url)"));
  new Function(browser);
+ assert.equal(productPhotos.size,36);
+ for(const assets of productPhotos.values())for(const p of assets)assert.ok(readFileSync(resolve(root,p)).length>0);
+ assert.equal(params.get('phone_number_collection[enabled]'),'true');
+ assert.equal(params.get('line_items[0][price_data][product_data][images][0]'),'https://example.com/'+productPhotos.get('archive-tee')[0]);
+ const demo={...session,id:'cs_test_demo',customer_details:{name:'Test Buyer',email:'test@example.com',phone:'5550100'},shipping_details:{name:'Test Buyer',address:{line1:'123 Test Street',city:'Test City',state:'CO',postal_code:'80014',country:'US'}}};
+ const fakeItems=[{quantity:2,amount_total:10000,price:{product:{metadata:{variant:'archive-tee',size:'M'}}}},{quantity:1,amount_total:7000,price:{product:{metadata:{variant:'origin-hoodie',size:'XL'}}}}];
+ const notification=orderEmail(demo,fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>');
+ assert.ok(notification.text.includes('123 Test Street'));assert.ok(notification.text.includes('Archive Tee'));assert.ok(notification.text.includes('USD $175.00'));assert.ok(notification.attachments.length>=2);
+ assert.throws(()=>orderEmail({...demo,payment_status:'unpaid'},fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>'));
+ assert.throws(()=>orderEmail(demo,[{...fakeItems[0],amount_total:1},fakeItems[1]],'https://example.com','orders@example.com','Store <orders@example.com>'));
+ const raw=Buffer.from('{"type":"checkout.session.completed"}'),now=Math.floor(Date.now()/1000),wh='whsec_test';
+ const sig=createHmac('sha256',wh).update(String(now)+'.').update(raw).digest('hex');
+ assert.ok(validSignature(raw,'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(Buffer.from('{}'),'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(raw,'t='+now+',v1='+sig,wh,now+301));
  console.log('PASS: 36 variants, mixed cart total, shipping, invalid carts, payment verification, hosted checkout patch. No Stripe network call.');
  process.exit(0);
 }
@@ -94,6 +119,104 @@ async function stripe(path,method='GET',params,idempotency){
  if(idempotency)headers['Idempotency-Key']=idempotency;
  const r=await fetch('https://api.stripe.com/v1/'+path,{method,headers,body:params,signal:AbortSignal.timeout(20000)});
  const s=await r.json();if(!r.ok)throw Error('Stripe rejected the test request');return s;
+}
+// Stripe's signature covers the original, unmodified body.
+function validSignature(raw,header,wh,now=Math.floor(Date.now()/1000)){
+ if(!wh||typeof header!=='string')return false;
+ const parts=header.split(',').map(s=>s.trim().split('='));
+ const t=Number(parts.find(x=>x[0]==='t')?.[1]);
+ if(!Number.isInteger(t)||Math.abs(now-t)>300)return false;
+ const expected=createHmac('sha256',wh).update(String(t)+'.').update(raw).digest('hex');
+ return parts.some(([k,v])=>k==='v1'&&/^[a-f0-9]{64}$/i.test(v||'')&&timingSafeEqual(Buffer.from(v,'hex'),Buffer.from(expected,'hex')));
+}
+async function rawBody(req){
+ const chunks=[];let n=0;
+ for await(const chunk of req){n+=chunk.length;if(n>1024*1024)throw Error('Webhook too large');chunks.push(chunk);}
+ return Buffer.concat(chunks);
+}
+function orderEmail(s,items,base,to,from){
+ if(!isPaid(s,s?.metadata?.guest)||!/^cs_test_[A-Za-z0-9]+$/.test(s.id||''))throw Error('Payment not verified');
+ const raw=items.map(i=>({id:i.price?.product?.metadata?.variant,size:i.price?.product?.metadata?.size,qty:i.quantity}));
+ const cart=validate(raw);
+ if(cart.total!==s.amount_total||items.some((x,i)=>x.amount_total!==cart.lines[i].price*cart.lines[i].qty))throw Error('Order amounts do not match');
+ const customer=s.customer_details||{},shipping=s.collected_information?.shipping_details||s.shipping_details||{},a=shipping.address;
+ if(!a?.line1||!a?.postal_code||!shipping.name)throw Error('Missing shipping details');
+ const money=n=>'USD (async(req,res)=>{
+ try{
+ const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),orderNotificationsConfigured:notificationsReady(),variants:catalog.size});}
+ if(path==='/api/stripe-webhook'){
+  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+  const raw=await rawBody(req);
+  if(!validSignature(raw,req.headers['stripe-signature'],webhookSecret))return json(res,400,{error:'Invalid webhook signature'});
+  let event;try{event=JSON.parse(raw.toString('utf8'));}catch{return json(res,400,{error:'Invalid event'});}
+  if(event.livemode!==false||!['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type))return json(res,200,{received:true});
+  const id=event.data?.object?.id;
+  if(!/^cs_test_[A-Za-z0-9]+$/.test(id||''))return json(res,400,{error:'Invalid session'});
+  await notifyPaidOrder(id);
+  return json(res,200,{received:true});
+ }
+ if(path==='/api/checkout'||path==='/api/status'){
+  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+  if(!configured())return json(res,503,{error:'Test payments not configured yet. No real payments can be made.'});
+  if(req.headers.origin!==origin)return json(res,403,{error:'Invalid request origin'});
+  const g=guest(req,res);let d;try{d=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
+  if(path==='/api/checkout'){
+   if(!uuid.test(d?.attempt||''))return json(res,400,{error:'Invalid checkout attempt'});
+   let cart;try{cart=validate(d.items);}catch(e){return json(res,400,{error:e.message});}
+   const s=await stripe('checkout/sessions','POST',sessionParams(cart,origin,g),'eternals-test-'+g+'-'+d.attempt);
+   if(s.livemode!==false||!s.url||!s.url.startsWith('https://checkout.stripe.com/'))throw Error('Invalid test session');
+   return json(res,200,{url:s.url});
+  }
+  if(!/^cs_test_[A-Za-z0-9]+$/.test(d?.sessionId||''))return json(res,400,{error:'Invalid session'});
+  const s=await stripe('checkout/sessions/'+encodeURIComponent(d.sessionId));
+  if(s.livemode!==false||s.metadata?.guest!==g||s.metadata?.store!=='eternals-test')return json(res,404,{error:'Session not found'});
+  return json(res,200,{paid:isPaid(s,g)});
+ }
+ if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
+ if(path==='/'||path==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(req.method==='HEAD'?'':page);}
+ if(/^\/images\/[a-f0-9]+\.webp$/.test(path)){return readFile(resolve(root,'.'+path),(e,b)=>{if(e){res.writeHead(404);return res.end();}res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public, max-age=86400'});res.end(req.method==='HEAD'?'':b);});}
+ return json(res,404,{error:'Not found'});
+ }catch{return json(res,502,{error:'Test checkout could not be completed. No payment is confirmed.'});}
+});
+server.listen(Number(process.env.PORT||10000),'0.0.0.0');
++(n/100).toFixed(2);
+ const lines=['ETERNALS — DIVINE ORIGIN','TEST ORDER — DO NOT FULFILL','Payment confirmed by Stripe (sandbox)','Order: '+s.id,'','Customer: '+(customer.name||shipping.name),'Email: '+(customer.email||'Not supplied'),'Phone: '+(customer.phone||'Not supplied'),'','Ship to: '+shipping.name,a.line1,a.line2||'', [a.city,a.state,a.postal_code].filter(Boolean).join(', '),a.country||'','','ORDER ITEMS'];
+ const attachments=[],seen=new Set();let bytes=0;
+ for(const l of cart.lines){
+  lines.push(l.qty+' × '+l.name+' | '+l.color+' | '+l.size+' | '+money(l.price*l.qty));
+  const photos=productPhotos.get(l.id)||[];
+  photos.forEach((p,i)=>{
+   lines.push('Original product view '+(i+1)+': '+base+'/'+p);
+   if(seen.has(p))return;seen.add(p);
+   const buf=readFileSync(resolve(root,p));
+   if(bytes+buf.length>8*1024*1024)return;
+   bytes+=buf.length;
+   attachments.push({filename:l.id+'-view-'+(i+1)+'.webp',content:buf.toString('base64')});
+  });
+ }
+ lines.push('','Subtotal: '+money(cart.subtotal),'Shipping: '+money(500),'Tax: '+money(0),'PAID (test): '+money(cart.total),'','Attachments are original product photos, not standalone print-ready artwork. Larger orders include original links for any omitted attachments.','Stripe test dashboard: https://dashboard.stripe.com/test/payments');
+ return {from,to:[to],subject:'[TEST] ETERNALS — Paid order '+money(cart.total)+' — '+s.id.slice(-10),text:lines.join('\n'),attachments};
+}
+const webhookSecret=process.env.STRIPE_WEBHOOK_SECRET||'';
+const emailKey=process.env.RESEND_API_KEY||'';
+const emailTo=process.env.ORDER_EMAIL_TO||'';
+const emailFrom=process.env.ORDER_EMAIL_FROM||'';
+const notificationsReady=()=>webhookSecret.startsWith('whsec_')&&emailKey.startsWith('re_')&&/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailTo)&&!!emailFrom;
+async function notifyPaidOrder(id){
+ const s=await stripe('checkout/sessions/'+encodeURIComponent(id));
+ // This Stripe account is shared with another store; never send their order data.
+ if(s.livemode!==false||s.metadata?.store!=='eternals-test')return;
+ if(!isPaid(s,s.metadata.guest))return;
+ if(s.metadata.order_email_sent)return;
+ if(!notificationsReady())throw Error('Order notifications not configured');
+ const listing=await stripe('checkout/sessions/'+encodeURIComponent(id)+'/line_items?limit=100&expand%5B%5D=data.price.product');
+ if(listing.has_more)throw Error('Order item list truncated');
+ const payload=orderEmail(s,listing.data,origin,emailTo,emailFrom);
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':'eternals-test-order/'+id},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+ const result=await response.json();
+ if(!response.ok||!result.id)throw Error('Email provider rejected order notification');
+ await stripe('checkout/sessions/'+encodeURIComponent(id),'POST',new URLSearchParams({'metadata[order_email_sent]':result.id}),'eternals-email-mark-'+id);
 }
 const server=http.createServer(async(req,res)=>{
  try{
