@@ -33,7 +33,7 @@ function validate(items){
  return {lines,subtotal,total:subtotal+500};
 }
 function sessionParams(cart,origin,guest){
- const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#checkout','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','metadata[store]':'eternals-test','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
+ const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#shopping-bag','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','metadata[store]':'eternals-test','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
  cart.lines.forEach((v,n)=>{const x='line_items['+n+']';p.set(x+'[quantity]',String(v.qty));p.set(x+'[price_data][currency]','usd');p.set(x+'[price_data][unit_amount]',String(v.price));p.set(x+'[price_data][product_data][name]',v.name+' — '+v.color+' / '+v.size);p.set(x+'[price_data][product_data][metadata][variant]',v.id);p.set(x+'[price_data][product_data][metadata][size]',v.size);});
  return p;
 }
@@ -45,10 +45,14 @@ const original=readFileSync(resolve(root,'index.html'),'utf8');
 const start=original.indexOf("checkoutStart.addEventListener('click',async()=>");
 const end=original.indexOf('routeCheckout();checkReturn();',start);
 if(start<0||end<0)throw Error('Checkout patch markers not found');
-const browser=String.raw`checkoutStart.addEventListener('click',async()=>{if(busy||!bag.length)return;busy=true;checkoutStart.disabled=true;checkoutMessage.textContent='Opening Stripe test checkout…';try{const cart=JSON.stringify(bag);let saved;try{saved=JSON.parse(sessionStorage.getItem('eternals-attempt')||'null');}catch{}if(!saved||saved.cart!==cart){saved={cart,attempt:crypto.randomUUID()};sessionStorage.setItem('eternals-attempt',JSON.stringify(saved));}const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:bag,attempt:saved.attempt})});const d=await r.json();if(!r.ok||!d.url)throw Error(d.error||'Checkout unavailable');location.assign(d.url);}catch(e){checkoutMessage.textContent=e.message;}finally{busy=false;checkoutStart.disabled=false;}});
+const browser=String.raw`const directCheckout=document.querySelector('#shopping-bag .bag-checkout');
+const bagPaymentMessage=document.createElement('p');bagPaymentMessage.setAttribute('role','status');bagPaymentMessage.setAttribute('aria-live','polite');bagPaymentMessage.className='bag-note';directCheckout.after(bagPaymentMessage);
+async function openStripeCheckout(event){event.preventDefault();if(busy||!bag.length)return;busy=true;checkoutStart.disabled=true;directCheckout.setAttribute('aria-disabled','true');directCheckout.textContent='Opening secure checkout…';checkoutMessage.textContent='Opening Stripe test checkout…';bagPaymentMessage.textContent='Opening Stripe secure payment…';let redirected=false;try{const cart=JSON.stringify(bag);let saved;try{saved=JSON.parse(sessionStorage.getItem('eternals-attempt')||'null');}catch{}if(!saved||saved.cart!==cart){saved={cart,attempt:crypto.randomUUID()};sessionStorage.setItem('eternals-attempt',JSON.stringify(saved));}const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:bag,attempt:saved.attempt})});const d=await r.json();if(!r.ok||!d.url)throw Error(d.error||'Checkout unavailable');if(!d.url.startsWith('https://checkout.stripe.com/'))throw Error('Invalid checkout destination');location.assign(d.url);redirected=true;}catch(e){checkoutMessage.textContent=e.message;bagPaymentMessage.textContent=e.message;}finally{if(!redirected){busy=false;checkoutStart.disabled=false;directCheckout.removeAttribute('aria-disabled');directCheckout.textContent='Checkout';}}}
+directCheckout.addEventListener('click',openStripeCheckout);checkoutStart.addEventListener('click',openStripeCheckout);
+window.addEventListener('pageshow',()=>{busy=false;checkoutStart.disabled=false;directCheckout.removeAttribute('aria-disabled');directCheckout.textContent='Checkout';bagPaymentMessage.textContent='';});
 async function checkReturn(){const sid=new URLSearchParams(location.search).get('session_id');if(!sid)return;location.hash='checkout';checkoutStart.hidden=true;checkoutMessage.textContent='Verifying test payment…';try{const r=await fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})});const d=await r.json();if(!r.ok)throw Error(d.error);if(d.paid){bag=[];save();render();showOrder();sessionStorage.removeItem('eternals-attempt');checkoutMessage.textContent='Test payment verified by Stripe. No real charge was made.';}else{checkoutStart.hidden=false;checkoutMessage.textContent='Payment is not confirmed. Check your test dashboard before retrying.';}}catch(e){checkoutMessage.textContent='Unable to verify payment: '+e.message;}finally{history.replaceState(null,'',location.pathname+'#checkout');}}
 `;
-const page=original.slice(0,start)+browser+original.slice(end);
+const page=(original.slice(0,start)+browser+original.slice(end)).replace('<a class="bag-checkout" href="#checkout">Checkout</a>','<a class="bag-checkout" href="#checkout" style="display:block;text-align:center;background:#5b4333;color:#fff;cursor:pointer">Checkout</a>');
 if(process.argv.includes('--self-test')){
  assert.equal(catalog.size,36);
  for(const [id,v] of catalog){const cart=validate([{id,size:'M',qty:1}]);assert.equal(cart.total,v.price+500);assert.ok(original.includes('id="'+id+'"'));}
@@ -63,6 +67,11 @@ if(process.argv.includes('--self-test')){
  assert.equal(isPaid(session,'guest'),true);assert.equal(isPaid(session,'other'),false);assert.equal(isPaid({...session,payment_status:'unpaid'},'guest'),false);assert.equal(isPaid({...session,amount_total:1},'guest'),false);assert.equal(isPaid({...session,livemode:true},'guest'),false);
  assert.equal(page.includes('Public preview only — payments are not connected yet.'),false);
  assert.ok(page.includes("fetch('/api/checkout'"));
+ assert.ok(page.includes("directCheckout.addEventListener('click',openStripeCheckout)"));
+ assert.ok(page.includes('event.preventDefault();if(busy||!bag.length)return'));
+ assert.equal(params.get('cancel_url'),'https://example.com/#shopping-bag');
+ assert.ok(page.includes("location.assign(d.url)"));
+ new Function(browser);
  console.log('PASS: 36 variants, mixed cart total, shipping, invalid carts, payment verification, hosted checkout patch. No Stripe network call.');
  process.exit(0);
 }
