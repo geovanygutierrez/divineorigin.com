@@ -284,15 +284,15 @@ const server=http.createServer(async(req,res)=>{
 async function sendRequestedEmailDiagnostic(){
  const expiry=Date.parse(process.env.ORDER_EMAIL_TEST_UNTIL||'');
  if(!Number.isFinite(expiry)||Date.now()>expiry||expiry-Date.now()>3600000)return;
- if(!emailKey.startsWith('re_')||!emailFrom||!emailTo)return;
- const id='cs_test_CustomerReceiptDemo20261209';
+ if(!emailKey.startsWith('re_')||!emailFrom||emailTo.toLowerCase()!=='geovanygutierrez329@gmail.com')return;
+ const id='cs_test_CustomerReceiptPreview20261209';
  const sample={id,livemode:false,metadata:{store:'eternals-test',guest:'diagnostic',expected_total:'7500'},currency:'usd',amount_total:7500,status:'complete',payment_status:'paid',customer_details:{name:'Sample Customer',email:emailTo},shipping_details:{name:'Sample Customer',address:{line1:'123 Example Street',city:'Example City',state:'CO',postal_code:'80014',country:'US'}}};
  const items=[{quantity:1,amount_total:7000,price:{product:{metadata:{variant:'origin-hoodie',size:'L'}}}}];
  const payload=customerConfirmation(sample,items,origin,emailTo,emailFrom);
- payload.subject='[SIMULATED — NO PAYMENT] ETERNALS — Customer order confirmation';
+ payload.subject='[PREVIEW — NO PAYMENT] ETERNALS — Your order confirmation';
  payload.html=payload.html.replace('Your test order has been confirmed.','This is a simulated order preview.').replace('SANDBOX TEST — no real charge or shipment.','SIMULATED ORDER — no payment or shipment.');
  payload.text=payload.text.replace('SANDBOX TEST — no real charge or shipment.','SIMULATED ORDER — no payment or shipment.');
- const sent=await sendOrderMessage(payload,'eternals-customer-receipt-diagnostic-20261209-v1');
+ const sent=await sendOrderMessage(payload,'eternals-customer-receipt-diagnostic-20261209-v2');
  console.log('CUSTOMER_RECEIPT_DIAGNOSTIC: accepted '+sent+'; embedded images '+payload.attachments.length);
 }
 
