@@ -141,46 +141,7 @@ function orderEmail(s,items,base,to,from){
  if(cart.total!==s.amount_total||items.some((x,i)=>x.amount_total!==cart.lines[i].price*cart.lines[i].qty))throw Error('Order amounts do not match');
  const customer=s.customer_details||{},shipping=s.collected_information?.shipping_details||s.shipping_details||{},a=shipping.address;
  if(!a?.line1||!a?.postal_code||!shipping.name)throw Error('Missing shipping details');
- const money=n=>'USD (async(req,res)=>{
- try{
- const path=new URL(req.url,'http://localhost').pathname;
- if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),orderNotificationsConfigured:notificationsReady(),variants:catalog.size});}
- if(path==='/api/stripe-webhook'){
-  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-  const raw=await rawBody(req);
-  if(!validSignature(raw,req.headers['stripe-signature'],webhookSecret))return json(res,400,{error:'Invalid webhook signature'});
-  let event;try{event=JSON.parse(raw.toString('utf8'));}catch{return json(res,400,{error:'Invalid event'});}
-  if(event.livemode!==false||!['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type))return json(res,200,{received:true});
-  const id=event.data?.object?.id;
-  if(!/^cs_test_[A-Za-z0-9]+$/.test(id||''))return json(res,400,{error:'Invalid session'});
-  await notifyPaidOrder(id);
-  return json(res,200,{received:true});
- }
- if(path==='/api/checkout'||path==='/api/status'){
-  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
-  if(!configured())return json(res,503,{error:'Test payments not configured yet. No real payments can be made.'});
-  if(req.headers.origin!==origin)return json(res,403,{error:'Invalid request origin'});
-  const g=guest(req,res);let d;try{d=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
-  if(path==='/api/checkout'){
-   if(!uuid.test(d?.attempt||''))return json(res,400,{error:'Invalid checkout attempt'});
-   let cart;try{cart=validate(d.items);}catch(e){return json(res,400,{error:e.message});}
-   const s=await stripe('checkout/sessions','POST',sessionParams(cart,origin,g),'eternals-test-'+g+'-'+d.attempt);
-   if(s.livemode!==false||!s.url||!s.url.startsWith('https://checkout.stripe.com/'))throw Error('Invalid test session');
-   return json(res,200,{url:s.url});
-  }
-  if(!/^cs_test_[A-Za-z0-9]+$/.test(d?.sessionId||''))return json(res,400,{error:'Invalid session'});
-  const s=await stripe('checkout/sessions/'+encodeURIComponent(d.sessionId));
-  if(s.livemode!==false||s.metadata?.guest!==g||s.metadata?.store!=='eternals-test')return json(res,404,{error:'Session not found'});
-  return json(res,200,{paid:isPaid(s,g)});
- }
- if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
- if(path==='/'||path==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(req.method==='HEAD'?'':page);}
- if(/^\/images\/[a-f0-9]+\.webp$/.test(path)){return readFile(resolve(root,'.'+path),(e,b)=>{if(e){res.writeHead(404);return res.end();}res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'public, max-age=86400'});res.end(req.method==='HEAD'?'':b);});}
- return json(res,404,{error:'Not found'});
- }catch{return json(res,502,{error:'Test checkout could not be completed. No payment is confirmed.'});}
-});
-server.listen(Number(process.env.PORT||10000),'0.0.0.0');
-+(n/100).toFixed(2);
+ const money=n=>'USD $'+(n/100).toFixed(2);
  const lines=['ETERNALS — DIVINE ORIGIN','TEST ORDER — DO NOT FULFILL','Payment confirmed by Stripe (sandbox)','Order: '+s.id,'','Customer: '+(customer.name||shipping.name),'Email: '+(customer.email||'Not supplied'),'Phone: '+(customer.phone||'Not supplied'),'','Ship to: '+shipping.name,a.line1,a.line2||'', [a.city,a.state,a.postal_code].filter(Boolean).join(', '),a.country||'','','ORDER ITEMS'];
  const attachments=[],seen=new Set();let bytes=0;
  for(const l of cart.lines){
@@ -221,7 +182,19 @@ async function notifyPaidOrder(id){
 const server=http.createServer(async(req,res)=>{
  try{
  const path=new URL(req.url,'http://localhost').pathname;
- if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),variants:catalog.size});}
+ if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),orderNotificationsConfigured:notificationsReady(),variants:catalog.size});}
+ if(path==='/api/stripe-webhook'){
+  if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
+  const raw=await rawBody(req);
+  if(!validSignature(raw,req.headers['stripe-signature'],webhookSecret))return json(res,400,{error:'Invalid webhook signature'});
+  let event;try{event=JSON.parse(raw.toString('utf8'));}catch{return json(res,400,{error:'Invalid event'});}
+  if(event.livemode!==false||!['checkout.session.completed','checkout.session.async_payment_succeeded'].includes(event.type))return json(res,200,{received:true});
+  const id=event.data?.object?.id;
+  if(!/^cs_test_[A-Za-z0-9]+$/.test(id||''))return json(res,400,{error:'Invalid session'});
+  await notifyPaidOrder(id);
+  return json(res,200,{received:true});
+ }
+
  if(path==='/api/checkout'||path==='/api/status'){
   if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
   if(!configured())return json(res,503,{error:'Test payments not configured yet. No real payments can be made.'});
