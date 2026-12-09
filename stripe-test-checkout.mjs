@@ -218,4 +218,22 @@ const server=http.createServer(async(req,res)=>{
  return json(res,404,{error:'Not found'});
  }catch{return json(res,502,{error:'Test checkout could not be completed. No payment is confirmed.'});}
 });
+
+async function sendRequestedEmailDiagnostic(){
+ const expiry=Date.parse(process.env.ORDER_EMAIL_TEST_UNTIL||'');
+ if(!Number.isFinite(expiry)||Date.now()>expiry||expiry-Date.now()>3600000)return;
+ if(!emailKey.startsWith('re_')||!emailFrom||!emailTo){console.log('EMAIL_DIAGNOSTIC: sender or recipient configuration missing');return;}
+ const id='cs_test_EmailDiagnostic20261209';
+ const sample={id,livemode:false,metadata:{store:'eternals-test',guest:'diagnostic',expected_total:'10500'},currency:'usd',amount_total:10500,status:'complete',payment_status:'paid',customer_details:{name:'Sample Customer',email:'customer@example.com',phone:'555-0100'},shipping_details:{name:'Sample Customer',address:{line1:'123 Example Street',city:'Example City',state:'CO',postal_code:'80014',country:'US'}}};
+ const items=[{quantity:1,amount_total:5000,price:{product:{metadata:{variant:'archive-tee',size:'M'}}}},{quantity:1,amount_total:5000,price:{product:{metadata:{variant:'emblem-tee',size:'L'}}}}];
+ const payload=orderEmail(sample,items,origin,emailTo,emailFrom);
+ payload.subject='[SIMULATED ORDER — NO PAYMENT] ETERNALS email delivery test';
+ payload.text=payload.text.replace('Payment confirmed by Stripe (sandbox)','Simulated order only — no Stripe payment was made').replace('PAID (test):','Example total:');
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':'eternals-email-diagnostic-20261209-v1'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+ const result=await response.json();
+ if(response.ok&&result.id){console.log('EMAIL_DIAGNOSTIC: Resend accepted message '+result.id+'; original image attachments: '+payload.attachments.length);}
+ else{console.log('EMAIL_DIAGNOSTIC: Resend rejected request; HTTP '+response.status+'; error type '+String(result.name||'unknown').replace(/[^a-zA-Z0-9_-]/g,''));}
+}
+
 server.listen(Number(process.env.PORT||10000),'0.0.0.0');
+sendRequestedEmailDiagnostic().catch(()=>console.log('EMAIL_DIAGNOSTIC: request failed'));
