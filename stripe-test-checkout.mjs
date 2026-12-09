@@ -33,7 +33,7 @@ function validate(items){
  return {lines,subtotal,total:subtotal+500};
 }
 function sessionParams(cart,origin,guest){
- const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#shopping-bag','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','automatic_tax[enabled]':'false','phone_number_collection[enabled]':'true','metadata[store]':'eternals-test','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
+ const p=new URLSearchParams({mode:'payment',success_url:origin+'/?session_id={CHECKOUT_SESSION_ID}#checkout',cancel_url:origin+'/#shopping-bag','shipping_address_collection[allowed_countries][0]':'US','shipping_options[0][shipping_rate_data][display_name]':'Standard US shipping (test)','shipping_options[0][shipping_rate_data][type]':'fixed_amount','shipping_options[0][shipping_rate_data][fixed_amount][amount]':'500','shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd','automatic_tax[enabled]':'false','phone_number_collection[enabled]':'true','metadata[store]':'eternals-test','metadata[customer_confirmation]':'v1','metadata[guest]':guest,'metadata[expected_total]':String(cart.total),'payment_intent_data[metadata][store]':'eternals-test'});
  cart.lines.forEach((v,n)=>{const x='line_items['+n+']';p.set(x+'[quantity]',String(v.qty));p.set(x+'[price_data][currency]','usd');p.set(x+'[price_data][unit_amount]',String(v.price));p.set(x+'[price_data][product_data][name]',v.name+' — '+v.color+' / '+v.size);p.set(x+'[price_data][product_data][metadata][variant]',v.id);p.set(x+'[price_data][product_data][metadata][size]',v.size);p.set(x+'[price_data][product_data][images][0]',origin+'/'+productPhotos.get(v.id)[0]);});
  return p;
 }
@@ -92,6 +92,10 @@ if(process.argv.includes('--self-test')){
  const fakeItems=[{quantity:2,amount_total:10000,price:{product:{metadata:{variant:'archive-tee',size:'M'}}}},{quantity:1,amount_total:7000,price:{product:{metadata:{variant:'origin-hoodie',size:'XL'}}}}];
  const notification=orderEmail(demo,fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>');
  assert.ok(notification.text.includes('123 Test Street'));assert.ok(notification.text.includes('Archive Tee'));assert.ok(notification.text.includes('USD $175.00'));assert.ok(notification.attachments.length>=2);assert.ok(notification.html.includes('cid:ed-brand-logo'));assert.ok(notification.html.includes('cid:eternals-2'));assert.ok(notification.attachments.every(a=>a.content_id&&['image/webp','image/png'].includes(a.content_type)));assert.ok(!notification.text.includes('https://'));assert.ok(orderEmail(demo,fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>',true).html.includes('SIMULATED ORDER'));
+ const receipt=customerConfirmation(demo,fakeItems,'https://example.com','test@example.com','Store <orders@example.com>');
+ assert.deepEqual(receipt.to,['test@example.com']);assert.ok(receipt.html.includes('Thank you for your order'));assert.ok(receipt.html.includes('2 × Archive Tee'));assert.ok(receipt.text.includes('$175.00'));assert.ok(receipt.html.includes('SANDBOX TEST'));assert.ok(receipt.attachments.length<=notification.attachments.length);assert.ok(!receipt.text.includes('print-ready'));
+ assert.throws(()=>customerConfirmation({...demo,payment_status:'unpaid'},fakeItems,'https://example.com','test@example.com','Store <orders@example.com>'));
+ assert.equal(params.get('metadata[customer_confirmation]'),'v1');
  assert.throws(()=>orderEmail({...demo,payment_status:'unpaid'},fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>'));
  assert.throws(()=>orderEmail(demo,[{...fakeItems[0],amount_total:1},fakeItems[1]],'https://example.com','orders@example.com','Store <orders@example.com>'));
  const raw=Buffer.from('{"type":"checkout.session.completed"}'),now=Math.floor(Date.now()/1000),wh='whsec_test';
@@ -172,6 +176,30 @@ function orderEmail(s,items,base,to,from,simulated=false){
  const html='<!doctype html><html lang="en"><body style="margin:0;padding:0;background:#eae3d8;color:#38291e;font-family:Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#eae3d8"><tr><td align="center" style="padding:16px 8px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#faf7f0;border:1px solid #ded3c2"><tr><td align="center" bgcolor="#ffffff" style="padding:14px 12px;border-bottom:1px solid #ded3c2"><img src="cid:ed-brand-logo" width="112" height="112" alt="ED" style="display:block;border:0;margin:0 auto"></td></tr><tr><td style="padding:24px 18px;color:#38291e">'+heading('ORDER NOTIFICATION')+'<p style="margin:0;font-size:12px;font-weight:bold;color:#78634a">'+e(status)+'</p><p style="font:36px Georgia,serif;margin:10px 0 6px">'+e(money(cart.total))+'</p><p style="font-size:11px;color:#796a5a;overflow-wrap:anywhere;margin:0">Order '+e(s.id)+'</p><p style="font-size:12px;background:#eee5d7;padding:10px;margin:16px 0 0">TEST ONLY — DO NOT FULFILL</p></td></tr><tr><td style="padding:8px 18px 18px">'+heading('01 / PURCHASED ITEMS')+'<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+blocks.join('')+'</table></td></tr><tr><td style="padding:0 18px 20px">'+heading('02 / CUSTOMER & SHIPPING')+'<table role="presentation" width="100%" bgcolor="#f0e9dd" cellspacing="0" cellpadding="0"><tr><td style="padding:16px;line-height:1.65;font-size:14px"><strong>'+e(customer.name||shipping.name)+'</strong><br>'+e(customer.email||'Not supplied')+'<br>'+e(customer.phone||'Not supplied')+'<p style="font-size:10px;letter-spacing:1.5px;color:#796a5a;font-weight:bold;margin:18px 0 5px">SHIP TO</p>'+address.map(e).join('<br>')+'</td></tr></table></td></tr><tr><td style="padding:0 18px 24px">'+heading('03 / ORDER TOTAL')+'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px">'+row('Subtotal',money(cart.subtotal))+row('Shipping',money(500))+row('Tax',money(0))+'<tr><td colspan="2" style="border-top:1px solid #cbbda8;padding:3px 0"></td></tr>'+row(simulated?'Example total':'Total paid (test)',money(cart.total),true)+'</table><p style="font-size:11px;line-height:1.5;color:#796a5a;margin:18px 0 0">Product photos are included at their original resolution where attachment limits allow. Separate print-ready designs are not included.</p></td></tr><tr><td align="center" bgcolor="#38291e" style="padding:17px;color:#f8f1e6;font-size:10px;letter-spacing:2px">ETERNALS / DIVINE ORIGIN</td></tr></table></td></tr></table></body></html>';
  return {from,to:[to],subject:(simulated?'[SIMULATED ORDER] ':'[TEST PAID ORDER] ')+'ETERNALS — '+money(cart.total),text:lines.join('\n'),html,attachments};
 }
+function customerConfirmation(s,items,base,to,from){
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to||''))throw Error('Missing customer email');
+ const validated=orderEmail(s,items,base,to,from);
+ const cart=validate(items.map(i=>({id:i.price?.product?.metadata?.variant,size:i.price?.product?.metadata?.size,qty:i.quantity})));
+ const shipping=s.collected_information?.shipping_details||s.shipping_details;
+ const a=shipping.address;
+ const e=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+ const money=n=>'$'+(n/100).toFixed(2);
+ const order=s.id.slice(-12).toUpperCase();
+ const address=[shipping.name,a.line1,a.line2,[a.city,a.state,a.postal_code].filter(Boolean).join(', '),a.country].filter(Boolean);
+ const attachments=validated.attachments.filter(x=>x.content_id==='ed-brand-logo');
+ const blocks=cart.lines.map(l=>{
+  const img=productPhotos.get(l.id)?.[0];
+  const existing=validated.attachments.find(x=>x.filename===l.id+'-view-1.webp');
+  if(existing&&!attachments.some(x=>x.content_id===existing.content_id))attachments.push(existing);
+  const src=existing?'cid:'+existing.content_id:(img?base+'/'+img:'');
+  return '<tr><td style="border-bottom:1px solid #e2d9cb;padding:16px 0"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'+(src?'<td width="90" valign="top"><img width="80" src="'+e(src)+'" alt="'+e(l.name)+'" style="width:80px;height:auto;display:block;border-radius:4px"></td>':'')+'<td valign="middle" style="padding:0 8px"><strong style="font-size:15px">'+l.qty+' × '+e(l.name)+'</strong><br><span style="font-size:12px;color:#796a5a">'+e(l.color)+' · Size '+e(l.size)+'</span></td><td align="right" valign="middle" style="font-weight:bold;font-size:15px;white-space:nowrap">'+money(l.price*l.qty)+'</td></tr></table></td></tr>';
+ }).join('');
+ const row=(name,value)=>'<tr><td style="padding:6px 0">'+e(name)+'</td><td align="right">'+e(value)+'</td></tr>';
+ const text=['ETERNALS — DIVINE ORIGIN','Thank you for your order!','SANDBOX TEST — no real charge or shipment.','Order #'+order,'',...cart.lines.map(l=>l.qty+' × '+l.name+' | '+l.color+' | Size '+l.size+' | '+money(l.price*l.qty)),'','Subtotal: '+money(cart.subtotal),'Shipping: '+money(500),'Tax: '+money(0),'Total (test): '+money(cart.total),'','Ship to:',...address,'','Thank you for choosing ETERNALS.'].join('\n');
+ const html='<!doctype html><html lang="en"><body style="margin:0;background:#eae3d8;font-family:Arial,sans-serif;color:#38291e"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#eae3d8"><tr><td align="center" style="padding:20px 8px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#faf7f0;border:1px solid #ded3c2"><tr><td align="center" bgcolor="#ffffff" style="padding:18px"><img src="cid:ed-brand-logo" width="96" height="96" alt="ED" style="display:block;border:0"><p style="font-size:11px;letter-spacing:3px;margin:8px 0">ETERNALS DIVINE ORIGIN</p></td></tr><tr><td align="center" style="padding:26px 20px"><p style="font-size:10px;letter-spacing:2px;color:#796a5a;margin:0">ORDER CONFIRMATION</p><h1 style="font:30px Georgia,serif;margin:12px 0">Thank you for your order.</h1><p style="font-size:14px;line-height:1.6;margin:0">We appreciate you choosing ETERNALS.<br>Your test order has been confirmed.</p><p style="font-size:12px;background:#eee5d7;padding:9px">SANDBOX TEST — no real charge or shipment.</p><p style="font-size:12px;color:#796a5a">Order #'+e(order)+'</p></td></tr><tr><td style="padding:0 20px 20px"><p style="font-size:11px;letter-spacing:2px;color:#796a5a;font-weight:bold">YOUR ORDER</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+blocks+'</table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:14px;margin-top:15px">'+row('Subtotal',money(cart.subtotal))+row('Shipping',money(500))+row('Tax',money(0))+'<tr><td colspan="2" style="border-top:1px solid #cbbda8"></td></tr><tr><td style="padding:12px 0;font-weight:bold">Total (test)</td><td align="right" style="font:bold 22px Georgia,serif">'+money(cart.total)+'</td></tr></table></td></tr><tr><td style="padding:0 20px 25px"><p style="font-size:11px;letter-spacing:2px;color:#796a5a;font-weight:bold">SHIPPING ADDRESS</p><p style="background:#f0e9dd;padding:15px;font-size:14px;line-height:1.6;margin:0">'+address.map(e).join('<br>')+'</p></td></tr><tr><td align="center" bgcolor="#38291e" style="padding:22px;color:#f8f1e6;font-size:12px">Thank you for choosing ETERNALS.<br><span style="font-size:10px;letter-spacing:2px">DIVINE ORIGIN</span></td></tr></table></td></tr></table></body></html>';
+ return {from,to:[to],subject:'[TEST] ETERNALS — Order confirmation #'+order,text,html,attachments};
+}
+
 const webhookSecret=[process.env.STRIPE_WEBHOOK_SECRET,process.env.STRIPE_WEBHOOK,process.env.STRIPE_REAL].map(v=>(v||'').trim()).find(v=>v.startsWith('whsec_'))||'';
 const emailKey=process.env.RESEND_API_KEY||'';
 const emailTo=process.env.ORDER_EMAIL_TO||'';
@@ -182,15 +210,36 @@ async function notifyPaidOrder(id){
  // This Stripe account is shared with another store; never send their order data.
  if(s.livemode!==false||s.metadata?.store!=='eternals-test')return;
  if(!isPaid(s,s.metadata.guest))return;
- if(s.metadata.order_email_sent)return;
+ if(s.metadata.order_email_sent&&(!s.metadata.customer_confirmation||s.metadata.customer_email_sent))return;
  if(!notificationsReady())throw Error('Order notifications not configured');
  const listing=await stripe('checkout/sessions/'+encodeURIComponent(id)+'/line_items?limit=100&expand%5B%5D=data.price.product');
  if(listing.has_more)throw Error('Order item list truncated');
- const payload=orderEmail(s,listing.data,origin,emailTo,emailFrom);
- const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':'eternals-test-order/'+id},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+ if(!s.metadata.order_email_sent){
+  const payload=orderEmail(s,listing.data,origin,emailTo,emailFrom);
+  const sent=await sendOrderMessage(payload,'eternals-test-order/'+id);
+  await stripe('checkout/sessions/'+encodeURIComponent(id),'POST',new URLSearchParams({'metadata[order_email_sent]':sent}),'eternals-email-mark-'+id);
+ }
+ if(s.metadata.customer_confirmation==='v1'&&!s.metadata.customer_email_sent){
+  const buyer=s.customer_details?.email||'';
+  const configuredSender=(process.env.CUSTOMER_EMAIL_FROM||'').trim();
+  const sender=configuredSender||emailFrom;
+  const sameInbox=buyer.toLowerCase()===emailTo.toLowerCase();
+  // Resend's shared test sender can only deliver to the account's own inbox.
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(buyer)||(!sameInbox&&(!configuredSender||/@resend\.dev\b/i.test(configuredSender)))){
+   console.log('CUSTOMER_CONFIRMATION: skipped; sandbox recipient or verified sender not eligible');return;
+  }
+  const receipt=customerConfirmation(s,listing.data,origin,buyer,sender);
+  const sent=await sendOrderMessage(receipt,'eternals-test-customer/'+id);
+  await stripe('checkout/sessions/'+encodeURIComponent(id),'POST',new URLSearchParams({'metadata[customer_email_sent]':sent}),'eternals-customer-mark-'+id);
+  console.log('CUSTOMER_CONFIRMATION: accepted and marked sent');
+ }
+}
+async function sendOrderMessage(payload,idempotency){
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':idempotency},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
  const result=await response.json();
  if(!response.ok||!result.id)throw Error('Email provider rejected order notification');
- await stripe('checkout/sessions/'+encodeURIComponent(id),'POST',new URLSearchParams({'metadata[order_email_sent]':result.id}),'eternals-email-mark-'+id);
+ return result.id;
+
 }
 const server=http.createServer(async(req,res)=>{
  try{
