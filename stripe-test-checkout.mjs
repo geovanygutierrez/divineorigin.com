@@ -240,9 +240,9 @@ async function sendRequestedEmailDiagnostic(){
  const sample={id,livemode:false,metadata:{store:'eternals-test',guest:'diagnostic',expected_total:'10500'},currency:'usd',amount_total:10500,status:'complete',payment_status:'paid',customer_details:{name:'Sample Customer',email:'customer@example.com',phone:'555-0100'},shipping_details:{name:'Sample Customer',address:{line1:'123 Example Street',city:'Example City',state:'CO',postal_code:'80014',country:'US'}}};
  const items=[{quantity:1,amount_total:5000,price:{product:{metadata:{variant:'archive-tee',size:'M'}}}},{quantity:1,amount_total:5000,price:{product:{metadata:{variant:'emblem-tee',size:'L'}}}}];
  const payload=orderEmail(sample,items,origin,emailTo,emailFrom,true);
- payload.subject='[SIMULATED ORDER — NO PAYMENT] ETERNALS branded order preview';
+ payload.subject='[SIMULATED ORDER — NO PAYMENT] ETERNALS sender logo test';
  payload.text=payload.text.replace('Payment confirmed by Stripe (sandbox)','Simulated order only — no Stripe payment was made').replace('PAID (test):','Example total:');
- const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':'eternals-email-diagnostic-20261209-brand-v3'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+ const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+emailKey,'Content-Type':'application/json','Idempotency-Key':'eternals-email-diagnostic-20261209-avatar-v4'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
  const result=await response.json();
  if(response.ok&&result.id){console.log('EMAIL_DIAGNOSTIC: Resend accepted message '+result.id+'; original image attachments: '+payload.attachments.length);}
  else{console.log('EMAIL_DIAGNOSTIC: Resend rejected request; HTTP '+response.status+'; error type '+String(result.name||'unknown').replace(/[^a-zA-Z0-9_-]/g,''));}
