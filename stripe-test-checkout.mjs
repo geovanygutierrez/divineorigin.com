@@ -309,7 +309,9 @@ async function handleAdmin(req,res,url){
   if(adminFailures>=20){res.setHeader('Retry-After','60');return adminResponse(res,429,adminHtml('Try again later','<p>Too many failed login attempts.</p>'));}
   adminFailures++;res.setHeader('WWW-Authenticate','Basic realm="ETERNALS Owner", charset="UTF-8"');return adminResponse(res,401,adminHtml('Private dashboard','<p>Sign in with your owner credentials.</p>'));
  }
- if(!configured())return adminResponse(res,503,adminHtml('Unavailable','<p>Test Stripe configuration is unavailable.</p>'));
+ // The read-only dashboard needs a sandbox Stripe key, not checkout cookie or tax settings.
+ if(!/^(sk|rk)_test_/.test(key))return adminResponse(res,503,adminHtml('Stripe setup required','<p>The STRIPE_SECRET_KEY setting must contain a Stripe sandbox secret or restricted key. No real orders are accessible here.</p>'));
+ const checkoutWarning=configured()?'':'<div class="notice"><strong>Checkout configuration incomplete.</strong> '+(secret.length<32?'COOKIE_SIGNING_SECRET requires at least 32 characters. ':'')+(!origin.startsWith('https://')?'STORE_ORIGIN must be an HTTPS website address. ':'')+(process.env.TEST_TAX_MODE!=='off'?'TEST_TAX_MODE must be off for this sandbox. ':'')+'</div>';
  if(url.pathname==='/admin/order'){
   const id=url.searchParams.get('id')||'';
   if(!/^cs_test_[A-Za-z0-9]+$/.test(id))return adminResponse(res,404,adminHtml('Order not found','<p>Order not found.</p>'));
@@ -331,7 +333,7 @@ async function handleAdmin(req,res,url){
  }
  const gross=sessions.reduce((n,s)=>n+s.amount_total,0);
  const orders=sessions.map(s=>'<div class="order"><div><strong>Order #'+adminEscape(s.id.slice(-12).toUpperCase())+'</strong><p>'+adminEscape(new Date(s.created*1000).toISOString().slice(0,10))+' · '+adminEscape(adminMoney(s.amount_total))+'</p><small>Owner email: '+(s.metadata.order_email_sent?'accepted':'not marked sent')+' · Customer: '+(s.metadata.customer_email_sent?'accepted':'not marked sent')+'</small></div><a class="action" href="/admin/order?id='+encodeURIComponent(s.id)+'">View order</a></div>').join('');
- return adminResponse(res,200,adminHtml('Owner dashboard','<div class="metrics"><div class="metric"><small>Gross test payments</small><strong>'+adminMoney(gross)+'</strong><small>Not net revenue; refunds not deducted</small></div><div class="metric"><small>Paid test orders</small><strong>'+sessions.length+'</strong></div><div class="metric"><small>Catalog color variants</small><strong>'+catalog.size+'</strong><small>Not stock quantity</small></div></div><h2>Orders</h2><p class="muted">Showing ETERNALS paid test orders from up to 500 most recent completed checkout sessions in this shared sandbox.'+(more?' Older sessions may be excluded.':'')+'</p>'+(orders||'<p>No matching paid test orders found.</p>')+'<div class="panel"><h2>Coming next</h2><p class="muted">Stock management · UPS tracking · shipping confirmations</p></div>'));
+ return adminResponse(res,200,adminHtml('Owner dashboard',checkoutWarning+'<div class="metrics"><div class="metric"><small>Gross test payments</small><strong>'+adminMoney(gross)+'</strong><small>Not net revenue; refunds not deducted</small></div><div class="metric"><small>Paid test orders</small><strong>'+sessions.length+'</strong></div><div class="metric"><small>Catalog color variants</small><strong>'+catalog.size+'</strong><small>Not stock quantity</small></div></div><h2>Orders</h2><p class="muted">Showing ETERNALS paid test orders from up to 500 most recent completed checkout sessions in this shared sandbox.'+(more?' Older sessions may be excluded.':'')+'</p>'+(orders||'<p>No matching paid test orders found.</p>')+'<div class="panel"><h2>Coming next</h2><p class="muted">Stock management · UPS tracking · shipping confirmations</p></div>'));
 }
 
 const server=http.createServer(async(req,res)=>{
