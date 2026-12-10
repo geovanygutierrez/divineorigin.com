@@ -123,6 +123,13 @@ if(process.argv.includes('--self-test')){
  const raw=Buffer.from('{"type":"checkout.session.completed"}'),now=Math.floor(Date.now()/1000),wh='whsec_test';
  const sig=createHmac('sha256',wh).update(String(now)+'.').update(raw).digest('hex');
  assert.ok(validSignature(raw,'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(Buffer.from('{}'),'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(raw,'t='+now+',v1='+sig,wh,now+301));
+ const samplePassword='example-test-password-12345';
+ assert.ok(adminAuth('Basic '+Buffer.from('owner:'+samplePassword).toString('base64'),samplePassword));
+ assert.equal(adminAuth('Basic '+Buffer.from('owner:wrong').toString('base64'),samplePassword),false);
+ assert.equal(adminAuth('Basic '+Buffer.from('owner:short').toString('base64'),'short'),false);
+ assert.equal(adminAuth(undefined,samplePassword),false);
+ assert.ok(adminOrder(demo));assert.equal(adminOrder({...demo,metadata:{...demo.metadata,store:'other-store'}}),false);assert.equal(adminOrder({...demo,livemode:true}),false);assert.equal(adminOrder({...demo,payment_status:'unpaid'}),false);
+ assert.equal(adminEscape('<script>'),'&lt;script&gt;');assert.ok(adminHtml('Test','<p>Safe</p>').includes('SANDBOX ONLY'));
  console.log('PASS: 36 variants, mixed cart total, shipping, invalid carts, payment verification, hosted checkout patch. No Stripe network call.');
  process.exit(0);
 }
@@ -275,10 +282,63 @@ async function sendOrderMessage(payload,idempotency){
  return result.id;
 
 }
+
+function adminEscape(v){return String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function adminAuth(header,password){
+ if(typeof password!=='string'||password.length<20||typeof header!=='string'||header.length>2048||!header.startsWith('Basic '))return false;
+ let credentials;try{credentials=Buffer.from(header.slice(6),'base64').toString('utf8');}catch{return false;}
+ const digest=v=>createHmac('sha256','eternals-admin-auth-v1').update(v).digest();
+ return timingSafeEqual(digest(credentials),digest('owner:'+password));
+}
+function adminOrder(s){return /^cs_test_[A-Za-z0-9]+$/.test(s?.id||'')&&s?.metadata?.store==='eternals-test'&&typeof s.metadata.guest==='string'&&isPaid(s,s.metadata.guest);}
+function adminMoney(n){return '$'+(n/100).toFixed(2);}
+function adminHtml(title,content){
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+adminEscape(title)+' | ETERNALS</title><style> *{box-sizing:border-box}body{margin:0;background:#eee8df;color:#392b21;font:15px system-ui,sans-serif}header{background:#392b21;color:#fff;padding:24px 18px}header span{font-size:10px;letter-spacing:3px}header h1{font:30px Georgia,serif;margin:8px 0 0}main{max-width:920px;margin:auto;padding:20px 14px}a{color:#684c35}a:focus-visible{outline:3px solid #a07548}small{color:#786956}h2{font:24px Georgia,serif;margin:0 0 12px}h3{margin:0 0 8px}.notice{background:#e3d8c8;padding:12px;border-radius:8px;font-size:13px;margin-bottom:20px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:14px 0 26px}.panel,.metric,.order{background:#fcf9f3;border:1px solid #ddd0c0;padding:16px;border-radius:10px;margin-bottom:10px}.metric strong{display:block;font:26px Georgia,serif;margin:10px 0}.order{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.order p{margin:6px 0;overflow-wrap:anywhere}.action{display:inline-block;background:#392b21;color:#fff;padding:12px 16px;border-radius:6px;text-decoration:none}.tag{background:#e6ded0;padding:5px 8px;border-radius:5px;font-size:12px}.line{border-bottom:1px solid #ddd0c0;padding:12px 0;display:flex;justify-content:space-between;gap:8px}.muted{color:#786956;line-height:1.6}.foot{padding:18px 0;font-size:12px;color:#786956}.addr{white-space:pre-line;overflow-wrap:anywhere}@media(max-width:420px){.order .action{width:100%;text-align:center}}</style></head><body><header><span>ETERNALS · DIVINE ORIGIN</span><h1>'+adminEscape(title)+'</h1></header><main><div class="notice"><strong>SANDBOX ONLY.</strong> Test orders are not real sales. Do not fulfill or ship them.</div>'+content+'<div class="foot">Private owner dashboard · Do not share your login. Close all private browsing tabs when finished.</div></main></body></html>';
+}
+function adminResponse(res,status,html){
+ res.writeHead(status,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",'X-Frame-Options':'DENY'});res.end(html);
+}
+const adminPassword=process.env.ADMIN_PASSWORD||'';
+let adminFailures=0,adminFailureStart=0;
+async function handleAdmin(req,res,url){
+ if(req.method!=='GET')return json(res,405,{error:'Method not allowed'});
+ res.setHeader('Cache-Control','no-store, private');res.setHeader('X-Robots-Tag','noindex, nofollow');
+ if(adminPassword.length<20)return adminResponse(res,503,adminHtml('Setup required','<p>The owner dashboard is locked until a private admin password is configured.</p>'));
+ const now=Date.now();if(now-adminFailureStart>=60000){adminFailureStart=now;adminFailures=0;}
+ if(!adminAuth(req.headers.authorization,adminPassword)){
+  if(adminFailures>=20){res.setHeader('Retry-After','60');return adminResponse(res,429,adminHtml('Try again later','<p>Too many failed login attempts.</p>'));}
+  adminFailures++;res.setHeader('WWW-Authenticate','Basic realm="ETERNALS Owner", charset="UTF-8"');return adminResponse(res,401,adminHtml('Private dashboard','<p>Sign in with your owner credentials.</p>'));
+ }
+ if(!configured())return adminResponse(res,503,adminHtml('Unavailable','<p>Test Stripe configuration is unavailable.</p>'));
+ if(url.pathname==='/admin/order'){
+  const id=url.searchParams.get('id')||'';
+  if(!/^cs_test_[A-Za-z0-9]+$/.test(id))return adminResponse(res,404,adminHtml('Order not found','<p>Order not found.</p>'));
+  const s=await stripe('checkout/sessions/'+encodeURIComponent(id));
+  if(!adminOrder(s))return adminResponse(res,404,adminHtml('Order not found','<p>Order not found.</p>'));
+  const listing=await stripe('checkout/sessions/'+encodeURIComponent(id)+'/line_items?limit=100&expand%5B%5D=data.price.product');
+  const ship=s.collected_information?.shipping_details||s.shipping_details||{},a=ship.address||{},customer=s.customer_details||{},e=adminEscape;
+  const lines=listing.data.map(i=>'<div class="line"><span>'+e(i.quantity)+' × '+e(i.description||i.price?.product?.name||'Item')+'</span><strong>'+e(adminMoney(i.amount_total))+'</strong></div>').join('');
+  const addr=[ship.name,a.line1,a.line2,[a.city,a.state,a.postal_code].filter(Boolean).join(', '),a.country].filter(Boolean).join('\n');
+  return adminResponse(res,200,adminHtml('Order '+id.slice(-12).toUpperCase(),'<p><a href="/admin">← All orders</a></p><div class="panel"><h2>Purchased items</h2>'+lines+(listing.has_more?'<p>Additional items not shown.</p>':'')+'<div class="line"><strong>Gross test payment</strong><strong>'+e(adminMoney(s.amount_total))+'</strong></div></div><div class="panel"><h2>Customer</h2><p>'+e(customer.name||ship.name||'Not supplied')+'</p><p class="addr">'+e(customer.email||'Not supplied')+'</p><p class="addr">'+e(customer.phone||'Not supplied')+'</p><h3>Shipping address</h3><p class="addr">'+e(addr||'Not supplied')+'</p></div><div class="panel"><h2>Email status</h2><p>Owner notification: '+(s.metadata.order_email_sent?'Accepted by provider':'Not marked sent')+'</p><p>Customer confirmation: '+(s.metadata.customer_email_sent?'Accepted by provider':'Not marked sent')+'</p><p class="muted">Provider acceptance does not guarantee inbox delivery.</p></div><div class="panel"><h2>Fulfillment</h2><p>Inventory and UPS tracking are not connected yet.</p></div>'));
+ }
+ const sessions=[];let cursor='',more=false;
+ for(let i=0;i<5;i++){
+  const page=await stripe('checkout/sessions?limit=100&status=complete'+(cursor?'&starting_after='+encodeURIComponent(cursor):''));
+  if(!Array.isArray(page.data))throw Error('Invalid order list');
+  sessions.push(...page.data.filter(adminOrder));more=!!page.has_more;
+  if(!more||!page.data.length)break;
+  cursor=page.data[page.data.length-1].id;
+ }
+ const gross=sessions.reduce((n,s)=>n+s.amount_total,0);
+ const orders=sessions.map(s=>'<div class="order"><div><strong>Order #'+adminEscape(s.id.slice(-12).toUpperCase())+'</strong><p>'+adminEscape(new Date(s.created*1000).toISOString().slice(0,10))+' · '+adminEscape(adminMoney(s.amount_total))+'</p><small>Owner email: '+(s.metadata.order_email_sent?'accepted':'not marked sent')+' · Customer: '+(s.metadata.customer_email_sent?'accepted':'not marked sent')+'</small></div><a class="action" href="/admin/order?id='+encodeURIComponent(s.id)+'">View order</a></div>').join('');
+ return adminResponse(res,200,adminHtml('Owner dashboard','<div class="metrics"><div class="metric"><small>Gross test payments</small><strong>'+adminMoney(gross)+'</strong><small>Not net revenue; refunds not deducted</small></div><div class="metric"><small>Paid test orders</small><strong>'+sessions.length+'</strong></div><div class="metric"><small>Catalog color variants</small><strong>'+catalog.size+'</strong><small>Not stock quantity</small></div></div><h2>Orders</h2><p class="muted">Showing ETERNALS paid test orders from up to 500 most recent completed checkout sessions in this shared sandbox.'+(more?' Older sessions may be excluded.':'')+'</p>'+(orders||'<p>No matching paid test orders found.</p>')+'<div class="panel"><h2>Coming next</h2><p class="muted">Stock management · UPS tracking · shipping confirmations</p></div>'));
+}
+
 const server=http.createServer(async(req,res)=>{
  try{
  res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Content-Type-Options','nosniff');
- const path=new URL(req.url,'http://localhost').pathname;
+ const requestUrl=new URL(req.url,'http://localhost');const path=requestUrl.pathname;
+ if(path==='/admin'||path==='/admin/order'){try{return await handleAdmin(req,res,requestUrl);}catch{return adminResponse(res,502,adminHtml('Dashboard unavailable','<p>Could not retrieve test orders. Please refresh later.</p>'));}}
  if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),orderNotificationsConfigured:notificationsReady(),variants:catalog.size});}
  if(path==='/api/stripe-webhook'){
   if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
