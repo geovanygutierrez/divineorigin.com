@@ -59,10 +59,28 @@ const end=original.indexOf('routeCheckout();checkReturn();',start);
 if(start<0||end<0)throw Error('Checkout patch markers not found');
 const browser=String.raw`const directCheckout=document.querySelector('#shopping-bag .bag-checkout');
 const bagPaymentMessage=document.createElement('p');bagPaymentMessage.setAttribute('role','status');bagPaymentMessage.setAttribute('aria-live','polite');bagPaymentMessage.className='bag-note';directCheckout.after(bagPaymentMessage);
-async function openStripeCheckout(event){event.preventDefault();if(busy||!bag.length)return;busy=true;checkoutStart.disabled=true;directCheckout.setAttribute('aria-disabled','true');directCheckout.textContent='Opening secure checkout…';checkoutMessage.textContent='Opening Stripe test checkout…';bagPaymentMessage.textContent='Opening Stripe secure payment…';let redirected=false;try{const cart=JSON.stringify(bag);let saved;try{saved=JSON.parse(sessionStorage.getItem('eternals-attempt')||'null');}catch{}if(!saved||saved.cart!==cart){saved={cart,attempt:crypto.randomUUID()};sessionStorage.setItem('eternals-attempt',JSON.stringify(saved));}const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:bag,attempt:saved.attempt})});const d=await r.json();if(!r.ok||!d.url)throw Error(d.error||'Checkout unavailable');if(!d.url.startsWith('https://checkout.stripe.com/'))throw Error('Invalid checkout destination');location.assign(d.url);redirected=true;}catch(e){checkoutMessage.textContent=e.message;bagPaymentMessage.textContent=e.message;}finally{if(!redirected){busy=false;checkoutStart.disabled=false;directCheckout.removeAttribute('aria-disabled');directCheckout.textContent='Checkout';}}}
+async function openStripeCheckout(event){event.preventDefault();if(busy||checkingReturn||new URLSearchParams(location.search).has('session_id')||!bag.length)return;busy=true;checkoutStart.disabled=true;directCheckout.setAttribute('aria-disabled','true');directCheckout.textContent='Opening secure checkout…';checkoutMessage.textContent='Opening Stripe test checkout…';bagPaymentMessage.textContent='Opening Stripe secure payment…';let redirected=false;try{const cart=JSON.stringify(bag);let saved;try{saved=JSON.parse(sessionStorage.getItem('eternals-attempt')||'null');}catch{}if(!saved||saved.cart!==cart){saved={cart,attempt:crypto.randomUUID()};sessionStorage.setItem('eternals-attempt',JSON.stringify(saved));}const r=await fetch('/api/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:bag,attempt:saved.attempt})});const d=await r.json();if(!r.ok||!d.url)throw Error(d.error||'Checkout unavailable');if(!d.url.startsWith('https://checkout.stripe.com/'))throw Error('Invalid checkout destination');location.assign(d.url);redirected=true;}catch(e){checkoutMessage.textContent=e.message;bagPaymentMessage.textContent=e.message;}finally{if(!redirected){busy=false;checkoutStart.disabled=false;directCheckout.removeAttribute('aria-disabled');directCheckout.textContent='Checkout';}}}
 directCheckout.addEventListener('click',openStripeCheckout);checkoutStart.addEventListener('click',openStripeCheckout);
 window.addEventListener('pageshow',()=>{busy=false;checkoutStart.disabled=false;directCheckout.removeAttribute('aria-disabled');directCheckout.textContent='Checkout';bagPaymentMessage.textContent='';});
-async function checkReturn(){const sid=new URLSearchParams(location.search).get('session_id');if(!sid)return;location.hash='checkout';checkoutStart.hidden=true;checkoutMessage.textContent='Verifying test payment…';try{const r=await fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})});const d=await r.json();if(!r.ok)throw Error(d.error);if(d.paid){bag=[];save();render();showOrder();sessionStorage.removeItem('eternals-attempt');checkoutMessage.textContent='Test payment verified by Stripe. No real charge was made.';}else{checkoutStart.hidden=false;checkoutMessage.textContent='Payment is not confirmed. Check your test dashboard before retrying.';}}catch(e){checkoutMessage.textContent='Unable to verify payment: '+e.message;}finally{history.replaceState(null,'',location.pathname+'#checkout');}}
+let checkingReturn=false;
+const retryVerification=document.createElement('button');
+retryVerification.type='button';retryVerification.textContent='Check payment status again';retryVerification.hidden=true;retryVerification.className=checkoutStart.className;checkoutMessage.after(retryVerification);
+checkoutMessage.setAttribute('role','status');checkoutMessage.setAttribute('aria-live','polite');
+retryVerification.addEventListener('click',()=>checkReturn());
+async function checkReturn(){
+ const sid=new URLSearchParams(location.search).get('session_id');if(!sid||checkingReturn)return;
+ checkingReturn=true;location.hash='checkout';checkoutStart.hidden=true;retryVerification.hidden=true;checkoutMessage.textContent='Verifying test payment…';
+ try{
+  const r=await fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:sid})});
+  const d=await r.json();if(!r.ok)throw Error(d.error||'Unable to verify payment');
+  if(d.paid){bag=[];save();render();showOrder();sessionStorage.removeItem('eternals-attempt');checkoutMessage.textContent='Test payment verified by Stripe. No real charge was made.';history.replaceState(null,'',location.pathname+'#checkout');}
+  else if(d.state==='expired'){sessionStorage.removeItem('eternals-attempt');checkoutStart.hidden=false;checkoutMessage.textContent='Your previous checkout expired without a payment. You may start a new test checkout.';history.replaceState(null,'',location.pathname+'#checkout');}
+  else if(d.state==='open'){checkoutStart.hidden=false;checkoutMessage.textContent='Payment is not complete. You can return to your existing checkout.';history.replaceState(null,'',location.pathname+'#checkout');}
+  else{checkoutMessage.textContent='Payment is not confirmed yet. Check its status again before placing another order.';retryVerification.hidden=false;}
+ }catch{checkoutMessage.textContent='We could not verify your payment right now. Please check its status again before attempting another purchase.';retryVerification.hidden=false;}
+ finally{checkingReturn=false;}
+}
+
 `;
 const page=(original.slice(0,start)+browser+original.slice(end)).replace('<a class="bag-checkout" href="#checkout">Checkout</a>','<a class="bag-checkout" href="#checkout" style="display:block;text-align:center;background:#5b4333;color:#fff;cursor:pointer">Checkout</a>');
 if(process.argv.includes('--self-test')){
@@ -80,7 +98,7 @@ if(process.argv.includes('--self-test')){
  assert.equal(page.includes('Public preview only — payments are not connected yet.'),false);
  assert.ok(page.includes("fetch('/api/checkout'"));
  assert.ok(page.includes("directCheckout.addEventListener('click',openStripeCheckout)"));
- assert.ok(page.includes('event.preventDefault();if(busy||!bag.length)return'));
+ assert.ok(page.includes('event.preventDefault();if(busy||checkingReturn||'));assert.ok(browser.includes('retryVerification.hidden=false'));assert.ok(browser.includes("d.state==='expired'"));
  assert.equal(params.get('cancel_url'),'https://example.com/#shopping-bag');
  assert.ok(page.includes("location.assign(d.url)"));
  new Function(browser);
@@ -98,6 +116,10 @@ if(process.argv.includes('--self-test')){
  assert.equal(params.get('metadata[customer_confirmation]'),'v1');
  assert.throws(()=>orderEmail({...demo,payment_status:'unpaid'},fakeItems,'https://example.com','orders@example.com','Store <orders@example.com>'));
  assert.throws(()=>orderEmail(demo,[{...fakeItems[0],amount_total:1},fakeItems[1]],'https://example.com','orders@example.com','Store <orders@example.com>'));
+ const limiter=checkoutLimiter(),t=60000;
+ for(let i=0;i<12;i++)assert.ok(limiter('guest','/api/checkout',t));
+ assert.equal(limiter('guest','/api/checkout',t),false);assert.ok(limiter('guest','/api/status',t));assert.ok(limiter('other','/api/checkout',t));assert.ok(limiter('guest','/api/checkout',t+60000));
+ const overall=checkoutLimiter();for(let i=0;i<120;i++)assert.ok(overall('g'+i,'/api/checkout',t));assert.equal(overall('extra','/api/checkout',t),false);assert.ok(overall('extra','/api/checkout',t+60000));
  const raw=Buffer.from('{"type":"checkout.session.completed"}'),now=Math.floor(Date.now()/1000),wh='whsec_test';
  const sig=createHmac('sha256',wh).update(String(now)+'.').update(raw).digest('hex');
  assert.ok(validSignature(raw,'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(Buffer.from('{}'),'t='+now+',v1='+sig,wh,now));assert.ok(!validSignature(raw,'t='+now+',v1='+sig,wh,now+301));
@@ -115,6 +137,18 @@ function guest(req,res){
  if(uuid.test(id||'')&&/^[0-9a-f]{64}$/.test(mac||'')&&timingSafeEqual(Buffer.from(mac),Buffer.from(sign(id))))return id;
  const fresh=randomUUID();res.setHeader('Set-Cookie','eternals_test_guest='+fresh+'.'+sign(fresh)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=86400');return fresh;
 }
+// Bounded process-local rate limit; does not affect Stripe webhook retries.
+function checkoutLimiter(){
+ const windows=new Map();let globalStart=0,globalCount=0;
+ return (guestId,path,now=Date.now())=>{
+  if(now-globalStart>=60000){windows.clear();globalStart=now;globalCount=0;}
+  if(globalCount>=120)return false;
+  const k=guestId+'|'+path,n=windows.get(k)||0,limit=path==='/api/checkout'?12:30;
+  if(n>=limit)return false;
+  globalCount++;windows.set(k,n+1);return true;
+ };
+}
+const allowCheckoutRequest=checkoutLimiter();
 function json(res,status,data){res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
 async function body(req){let s='';for await(const c of req){s+=c;if(s.length>20000)throw Error('Request too large');}return JSON.parse(s);}
 async function stripe(path,method='GET',params,idempotency){
@@ -243,6 +277,7 @@ async function sendOrderMessage(payload,idempotency){
 }
 const server=http.createServer(async(req,res)=>{
  try{
+ res.setHeader('Referrer-Policy','same-origin');res.setHeader('X-Content-Type-Options','nosniff');
  const path=new URL(req.url,'http://localhost').pathname;
  if(path==='/health'){return json(res,200,{status:'ok',testPaymentsConfigured:configured(),orderNotificationsConfigured:notificationsReady(),variants:catalog.size});}
  if(path==='/api/stripe-webhook'){
@@ -261,7 +296,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.method!=='POST')return json(res,405,{error:'Method not allowed'});
   if(!configured())return json(res,503,{error:'Test payments not configured yet. No real payments can be made.'});
   if(req.headers.origin!==origin)return json(res,403,{error:'Invalid request origin'});
-  const g=guest(req,res);let d;try{d=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
+  const g=guest(req,res);if(!allowCheckoutRequest(g,path)){res.setHeader('Retry-After','60');return json(res,429,{error:'Too many checkout requests. Please try again in a minute.'});}let d;try{d=await body(req);}catch{return json(res,400,{error:'Invalid request'});}
   if(path==='/api/checkout'){
    if(!uuid.test(d?.attempt||''))return json(res,400,{error:'Invalid checkout attempt'});
    let cart;try{cart=validate(d.items);}catch(e){return json(res,400,{error:e.message});}
@@ -272,7 +307,7 @@ const server=http.createServer(async(req,res)=>{
   if(!/^cs_test_[A-Za-z0-9]+$/.test(d?.sessionId||''))return json(res,400,{error:'Invalid session'});
   const s=await stripe('checkout/sessions/'+encodeURIComponent(d.sessionId));
   if(s.livemode!==false||s.metadata?.guest!==g||s.metadata?.store!=='eternals-test')return json(res,404,{error:'Session not found'});
-  return json(res,200,{paid:isPaid(s,g)});
+  return json(res,200,{paid:isPaid(s,g),state:s.status==='expired'?'expired':s.status==='open'?'open':'pending'});
  }
  if(req.method!=='GET'&&req.method!=='HEAD')return json(res,405,{error:'Method not allowed'});
  if(path==='/'||path==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});return res.end(req.method==='HEAD'?'':page);}
