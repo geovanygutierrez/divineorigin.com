@@ -41,7 +41,9 @@ function isPaid(s,guest){
  return s?.livemode===false&&s?.metadata?.store==='eternals-test'&&s.metadata.guest===guest&&s.currency==='usd'&&s.amount_total===Number(s.metadata.expected_total)&&s.status==='complete'&&s.payment_status==='paid';
 }
 const root=resolve('public');
-const original=readFileSync(resolve(root,'index.html'),'utf8');
+const original=readFileSync(resolve(root,'index.html'),'utf8')
+ .replace('<div class="subtitle">DIVINE ORIGIN</div>','<div class="subtitle">BORN WITH PURPOSE</div>')
+ .replace('<div class="footer">ETERNALS / DIVINE ORIGIN / CORE COLLECTION</div>','<div class="footer">ETERNALS / BORN WITH PURPOSE / CORE COLLECTION</div>');
 // Preserve the source storefront's exact selected-color gallery assets.
 const productPhotos=new Map();
 for(const id of catalog.keys()){
@@ -84,6 +86,8 @@ async function checkReturn(){
 `;
 const page=(original.slice(0,start)+browser+original.slice(end)).replace('<a class="bag-checkout" href="#checkout">Checkout</a>','<a class="bag-checkout" href="#checkout" style="display:block;text-align:center;background:#5b4333;color:#fff;cursor:pointer">Checkout</a>');
 if(process.argv.includes('--self-test')){
+ assert.ok(page.includes('<div class="subtitle">BORN WITH PURPOSE</div>'));
+ assert.ok(page.includes('<div class="footer">ETERNALS / BORN WITH PURPOSE / CORE COLLECTION</div>'));
  assert.equal(catalog.size,36);
  for(const [id,v] of catalog){const cart=validate([{id,size:'M',qty:1}]);assert.equal(cart.total,v.price+500);assert.ok(original.includes('id="'+id+'"'));}
  const cart=validate([{id:'archive-tee',size:'M',qty:2},{id:'origin-hoodie',size:'XL',qty:1}]);
